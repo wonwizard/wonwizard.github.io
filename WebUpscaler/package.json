@@ -1,0 +1,10 @@
+{
+  "name": "wonlab-webupscaler-release",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WonLab WebUpscaler — 100% In-Browser AI Video & Image Upscaler (Standalone Release)",
+  "scripts": {
+    "start": "node serve.mjs"
+  }
+}
