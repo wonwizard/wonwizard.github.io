@@ -1,0 +1,59 @@
+{
+  "author": "Andrea Volpato",
+  "source": "https://github.com/andreavolpato/spektrafilm",
+  "commit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+  "license": "CC BY-SA 4.0",
+  "input": "sRGB",
+  "output": "sRGB",
+  "resolution": 33,
+  "profiles": {
+    "vision250": {
+      "film": "kodak_vision3_250d",
+      "print": "kodak_2383",
+      "scan_film": false,
+      "sha256": "b54094acf32e7f72b83d489acb1a815d146cde57a4e86ef58ec3d9266493b7c7",
+      "min": 0.001187751496378525,
+      "max": 0.8504624914535532
+    },
+    "vision500": {
+      "film": "kodak_vision3_500t",
+      "print": "kodak_2383",
+      "scan_film": false,
+      "sha256": "e5a0c9e13dea9b9d74ab7241fe6d4bd836c00ef21f116ccf8e393f01cfb2b4e7",
+      "min": 0.0010953972020487693,
+      "max": 0.8501706710531345
+    },
+    "vision50": {
+      "film": "kodak_vision3_50d",
+      "print": "kodak_2383",
+      "scan_film": false,
+      "sha256": "3085d9d7c66a20603200c827960156a21151edf85a30a26789d86af4bf7f120c",
+      "min": 0.0009203665244192219,
+      "max": 0.8605445116130006
+    },
+    "portra": {
+      "film": "kodak_portra_400",
+      "print": "kodak_portra_endura",
+      "scan_film": false,
+      "sha256": "0d801581cce030009508e40c6605ce192185d57322418bf10f5b6bf91b41b953",
+      "min": 0.021587594753218635,
+      "max": 0.8800310383312497
+    },
+    "ektar": {
+      "film": "kodak_ektar_100",
+      "print": "kodak_portra_endura",
+      "scan_film": false,
+      "sha256": "444f14fc04f52beea3030bd226a1521334c5ea8b1d4cfe28deae876394713589",
+      "min": 0.027286296331163862,
+      "max": 0.8725805822098855
+    },
+    "ektachrome": {
+      "film": "kodak_ektachrome_100",
+      "print": null,
+      "scan_film": true,
+      "sha256": "b46076643a9d599529e75039e79aca5b24933696443477b9b6155506354d0bba",
+      "min": 0.001692639197638143,
+      "max": 0.8558070422500499
+    }
+  }
+}

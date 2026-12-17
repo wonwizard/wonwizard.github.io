@@ -1,0 +1,5 @@
+2026-12-11: FRAME generated 33^3 sRGB-to-sRGB LUTs using spektrafilm 0.3.4 at commit 3bb2c2d2801ff68b92019cf1dbcbb133d60832bc.
+Original profiles are unmodified. Native exposure scale (gain=1). Deterministic LUT mode disables spatial and stochastic effects.
+Vision3: Kodak 2383 print. Portra/Ektar: Kodak Portra Endura print. Ektachrome: FRAME wrapper enables direct positive film scan; print stage bypassed.
+JSON/JS transports encode the generated LUTs at 8 decimal places; tetrahedral interpolation in the browser.
+Exported composite LUTs may include user exposure, strength, and reference color transfer.

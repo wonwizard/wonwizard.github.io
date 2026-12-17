@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>FRAME browser checks</title>
+  <style>
+    body { font: 14px monospace; background: #20231f; color: #e9eadd; }
+    iframe { width: 1200px; height: 800px; }
+    pre { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>FRAME browser checks</h1>
+  <pre id="report">Running…</pre>
+  <iframe id="app" src="index.html"></iframe>
+  <script>
+    const report = document.getElementById('report');
+    const rows = [];
+    const assert = (condition, msg) => {
+      if (!condition) throw Error(msg);
+    };
+    const until = async (fn) => {
+      for (let i = 0; i < 150; i++) {
+        if (fn()) return;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw Error('Timed out');
+    };
+
+    const app = document.getElementById('app');
+    app.onload = async () => {
+      try {
+        const w = app.contentWindow;
+        const d = w.document;
+        const C = w.FrameColor;
+        await until(() => d.getElementById('stocks').children.length === 10 && d.getElementById('lutScope'));
+        const el = (id) => d.getElementById(id);
+        const set = (id, value) => {
+          el(id).value = value;
+          el(id).dispatchEvent(new w.Event('input', { bubbles: true }));
+        };
+        const selectVal = (id, value) => {
+          el(id).value = value;
+          el(id).dispatchEvent(new w.Event('change', { bubbles: true }));
+        };
+
+        assert(!w.FRAME_DEBUG.rafRunning, 'Idle rAF loop should not run on still/demo');
+        rows.push({
+          check: 'WebGL context & zero idle rAF',
+          isWebGL2: w.FRAME_DEBUG.isWebGL2,
+          lutTextureMode: w.FRAME_DEBUG.lutTextureMode,
+          pass: true,
+        });
+
+        ['grain', 'halation', 'vignette'].forEach((id) => set(id, 0));
+        el('comparison').click();
+
+        function assign(id, file) {
+          const dt = new w.DataTransfer();
+          dt.items.add(file);
+          el(id).files = dt.files;
+          el(id).dispatchEvent(new w.Event('change', { bubbles: true }));
+        }
+
+        // Source color ramp fixture (64x64)
+        const fixture = document.createElement('canvas');
+        fixture.width = 64;
+        fixture.height = 64;
+        const ctx = fixture.getContext('2d');
+        const pixels = ctx.createImageData(64, 64);
+        for (let y = 0; y < 64; y++) {
+          for (let x = 0; x < 64; x++) {
+            const k = (y * 64 + x) * 4;
+            pixels.data[k] = Math.round((x / 63) * 255);
+            pixels.data[k + 1] = Math.round((y / 63) * 255);
+            pixels.data[k + 2] = Math.round(((x + y) / 126) * 255);
+            pixels.data[k + 3] = 255;
+          }
+        }
+        ctx.putImageData(pixels, 0, 0);
+        const blob = await new Promise((r) => fixture.toBlob(r));
+        assign('file', new w.File([blob], 'source-fixture.png', { type: 'image/png' }));
+        await until(() => el('canvas').width === 64 && el('status').textContent === 'READY');
+
+        const gl = el('canvas').getContext('webgl2') || el('canvas').getContext('webgl');
+        assert(gl, 'WebGL context missing');
+
+        // 1. Built-in 6 LUTs (Base64 Uint16 bundle) GPU vs CPU + 4 estimated labels
+        const keys = ['vision250', 'vision500', 'vision50', 'portra', 'ektar', null, null, 'ektachrome', null, null];
+        for (let i = 0; i < 10; i++) {
+          el('stocks').children[i].click();
+          if (!keys[i]) {
+            assert(el('title').textContent.includes('(추정)'), 'Estimate label missing');
+            continue;
+          }
+          const lut = w.FRAME_LUTS[keys[i]];
+          const gpu = new Uint8Array(64 * 64 * 4);
+          gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, gpu);
+          assert(gl.getError() === 0, 'WebGL error');
+          let max = 0;
+          for (let y = 0; y < 64; y += 5) {
+            for (let x = 0; x < 64; x += 5) {
+              const input = Array.from(pixels.data.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 3), (v) => v / 255);
+              const expected = C.sample(lut, input);
+              const k = ((63 - y) * 64 + x) * 4;
+              for (let c = 0; c < 3; c++) max = Math.max(max, Math.abs(expected[c] - gpu[k + c] / 255));
+            }
+          }
+          assert(max < 0.009, 'GPU mismatch ' + keys[i] + ' ' + max);
+          rows.push({ check: 'GPU ' + keys[i], maxRGBError: max });
+        }
+
+        // 2. LUT export/import with attribution + video export label fix
+        let downloaded;
+        w.download = (b, name) => {
+          downloaded = { blob: b, name };
+        };
+        el('stocks').children[0].click();
+        el('saveLut').click();
+        await until(() => downloaded);
+        const exported = C.parseCube(await downloaded.blob.text());
+        assert(exported.size === 33, 'Bad LUT export');
+        assert(exported.comments.some((c) => c.includes('Andrea Volpato')), 'Attribution missing');
+        assign('lutFile', new w.File([await downloaded.blob.text()], 'roundtrip.cube', { type: 'text/plain' }));
+        await until(() => el('status').textContent.includes('LUT 불러오기 완료'));
+        assert(w.FRAME_DEBUG.currentExportLabel() === 'Vision3 250D', 'External LUT export label mismatch');
+        rows.push({ check: 'LUT export/import with provenance & export label', pass: true });
+
+        // 3. Reference auto-match, auto-rematch, manual mode, matchStrength 0<->100, and LUT export
+        const ref = document.createElement('canvas');
+        ref.width = 64;
+        ref.height = 64;
+        const rctx = ref.getContext('2d');
+        rctx.drawImage(fixture, 0, 0);
+        rctx.fillStyle = 'rgba(180,70,10,0.22)';
+        rctx.fillRect(0, 0, 64, 64);
+        const refBlob = await new Promise((r) => ref.toBlob(r));
+
+        // 3a. Default (auto-match OFF): uploading ref waits for manual matchRef click
+        assert(!el('autoMatch').checked, 'autoMatch should be OFF by default');
+        assign('refFile', new w.File([refBlob], 'reference-fixture.png', { type: 'image/png' }));
+        await until(() => !el('matchRef').disabled);
+        assert(el('clearRef').disabled && el('matchStrength').disabled, 'Ref upload should not auto-apply when autoMatch is OFF');
+
+        const before = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, before);
+        el('matchRef').click();
+        assert(el('status').textContent.includes('매칭 완료'), 'Manual reference match failed');
+        assert(!el('matchStrength').disabled, 'Match strength not enabled after manual match');
+        const after = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, after);
+        assert(after.some((v, i) => Math.abs(v - before[i]) > 3), 'Manual match had no effect');
+
+        set('matchStrength', 0);
+        const zeroStrength = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, zeroStrength);
+        assert(zeroStrength.every((v, i) => Math.abs(v - before[i]) <= 1), 'Match strength 0 did not revert');
+
+        set('matchStrength', 100);
+        const fullStrength = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, fullStrength);
+        assert(fullStrength.every((v, i) => Math.abs(v - after[i]) <= 1), 'Match strength 100 did not restore');
+
+        downloaded = null;
+        el('lutScope').value = 'all';
+        el('saveLut').click();
+        await until(() => downloaded);
+        const combined = C.parseCube(await downloaded.blob.text());
+        let combinedError = 0;
+        for (let y = 0; y < 64; y += 5) {
+          for (let x = 0; x < 64; x += 5) {
+            const input = Array.from(pixels.data.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 3), (v) => v / 255);
+            const expected = C.sample(combined, input);
+            const k = ((63 - y) * 64 + x) * 4;
+            expected.forEach((v, i) => (combinedError = Math.max(combinedError, Math.abs(v - after[k + i] / 255))));
+          }
+        }
+        assert(combinedError < 0.02, 'Matched LUT/GPU discrepancy ' + combinedError);
+        rows.push({ check: 'Matched composite LUT vs GPU preview', maxRGBError: combinedError });
+
+        el('lutScope').value = 'match';
+        downloaded = null;
+        el('saveLut').click();
+        await until(() => downloaded);
+        const matchOnly = C.parseCube(await downloaded.blob.text());
+        assert(matchOnly.title === 'FRAME Reference Match', 'Match-only export failed');
+
+        // Stock switch in manual mode invalidates match & updates status
+        el('stocks').children[1].click();
+        assert(el('matchStrength').disabled && el('clearRef').disabled, 'Manual invalidate did not disable controls');
+        assert(el('status').textContent.includes('해제'), 'Manual invalidate did not update status');
+        set('matchStrength', 0);
+        el('matchRef').click();
+        assert(el('matchStrength').value === '100' && !el('matchStrength').disabled, 'Match did not restore 0% strength');
+        el('clearRef').click();
+        assert(el('clearRef').disabled && el('matchStrength').disabled, 'Match clear failed');
+
+        // 3b. Opt-in auto-match ON: toggling checkbox auto-applies & stock change auto-rematches
+        el('autoMatch').checked = true;
+        el('autoMatch').dispatchEvent(new w.Event('change', { bubbles: true }));
+        assert(!el('matchStrength').disabled && !el('clearRef').disabled, 'Enabling autoMatch did not auto-apply');
+        el('stocks').children[0].click();
+        assert(!el('matchStrength').disabled && !el('clearRef').disabled, 'Auto-rematch failed on stock change');
+        el('autoMatch').checked = false;
+        el('autoMatch').dispatchEvent(new w.Event('change', { bubbles: true }));
+        el('clearRef').click();
+        rows.push({ check: 'Reference manual-default/auto-opt-in match, rematch, strength 0-100, and LUT export', pass: true });
+
+        // 4. Camera Log input + Develop controls CPU/GPU agreement
+        const identity = C.makeLut((c) => c, 17);
+        assign('lutFile', new w.File([C.cube(identity, 'Identity')], 'identity.cube', { type: 'text/plain' }));
+        await until(() => el('title').textContent === 'Identity');
+        assert(w.FRAME_DEBUG.currentExportLabel() === 'Identity', 'Identity external LUT export label mismatch');
+
+        selectVal('inputSpace', 'slog3');
+        set('exposure', 0.5);
+        set('amount', 70);
+        set('temp', 25);
+        set('tint', -15);
+        set('contrast', 20);
+        set('highlights', -30);
+        set('shadows', 35);
+        set('saturation', 15);
+
+        const devActual = new Uint8Array(64 * 64 * 4);
+        gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, devActual);
+        const devState = {
+          lut: identity,
+          inputSpace: 'slog3',
+          amount: 0.7,
+          exposure: 0.5,
+          temp: 25,
+          tint: -15,
+          contrast: 20,
+          highlights: -30,
+          shadows: 35,
+          saturation: 15,
+          match: null,
+        };
+        let devError = 0;
+        for (let y = 0; y < 64; y += 6) {
+          for (let x = 0; x < 64; x += 6) {
+            const c = Array.from(pixels.data.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 3), (v) => v / 255);
+            const expected = C.grade(c, devState);
+            const k = ((63 - y) * 64 + x) * 4;
+            expected.forEach((v, i) => (devError = Math.max(devError, Math.abs(v - devActual[k + i] / 255))));
+          }
+        }
+        assert(devError < 0.01, 'Log + Develop CPU/GPU mismatch ' + devError);
+        rows.push({ check: 'S-Log3 + Develop controls CPU/GPU agreement', maxRGBError: devError });
+
+        // Reset back to sRGB defaults and verify
+        el('reset').click();
+        assert(el('inputSpace').value === 'srgb' && el('temp').value === '0', 'Reset did not clear develop/inputSpace');
+
+        // 5. Resolution-independent 2D halation + grain consistency (320x180 vs 640x360)
+        const makeSpot = (W, H) => {
+          const c = document.createElement('canvas');
+          c.width = W;
+          c.height = H;
+          const x = c.getContext('2d');
+          x.fillStyle = '#303438';
+          x.fillRect(0, 0, W, H);
+          x.fillStyle = '#ffffff';
+          x.beginPath();
+          x.arc(W / 2, H / 2, H * 0.12, 0, Math.PI * 2);
+          x.fill();
+          return new Promise((r) => c.toBlob(r));
+        };
+        set('grain', 60);
+        set('halation', 80);
+        set('vignette', 0);
+
+        assign('file', new w.File([await makeSpot(320, 180)], 'spot-small.png', { type: '' }));
+        await until(() => el('canvas').width === 320 && el('status').textContent === 'READY');
+        const smallPx = new Uint8Array(320 * 180 * 4);
+        gl.readPixels(0, 0, 320, 180, gl.RGBA, gl.UNSIGNED_BYTE, smallPx);
+
+        assign('file', new w.File([await makeSpot(640, 360)], 'spot-large.png', { type: '' }));
+        await until(() => el('canvas').width === 640 && el('status').textContent === 'READY');
+        const largePx = new Uint8Array(640 * 360 * 4);
+        gl.readPixels(0, 0, 640, 360, gl.RGBA, gl.UNSIGNED_BYTE, largePx);
+
+        const meanRed = (buf) => {
+          let sum = 0;
+          for (let i = 0; i < buf.length; i += 4) sum += buf[i];
+          return sum / (buf.length / 4);
+        };
+        const rDiff = Math.abs(meanRed(smallPx) - meanRed(largePx));
+        assert(rDiff < 3.0, '2D Halation/Grain resolution drift too high: ' + rDiff);
+        rows.push({ check: 'Resolution-independent 2D halation/grain & empty-MIME extension fallback', meanRedDiff: +rDiff.toFixed(3), pass: true });
+
+        ['grain', 'halation', 'vignette'].forEach((id) => set(id, 0));
+
+        // 6. Zoom/pan/fit
+        el('zoomIn').click();
+        el('zoomIn').click();
+        assert(el('zoomValue').textContent === '156%', 'Zoom controls failed');
+        assert(el('viewer').classList.contains('can-pan'), 'Pan not enabled');
+        el('zoomFit').click();
+        assert(el('zoomValue').textContent === '100%', 'Fit failed');
+        const fitted = el('imageStage').getBoundingClientRect();
+        const viewport = el('viewer').getBoundingClientRect();
+        assert(fitted.width <= viewport.width + 1 && fitted.height <= viewport.height + 1, 'Fit clips image');
+        assert(!d.getElementById('split'), 'Old comparison range remains');
+        rows.push({ check: 'Zoom/pan availability/fit without clipping', pass: true });
+
+        // 7. Native 3000x2000 PNG export + preview size restore
+        const large = document.createElement('canvas');
+        large.width = 3000;
+        large.height = 2000;
+        large.getContext('2d').drawImage(fixture, 0, 0, 3000, 2000);
+        const largeBlob = await new Promise((r) => large.toBlob(r));
+        assign('file', new w.File([largeBlob], 'large-fixture.png', { type: 'image/png' }));
+        await until(() => el('canvas').width === 1620 && el('canvas').height === 1080);
+        downloaded = null;
+        el('png').click();
+        await until(() => downloaded && el('status').textContent.includes('이미지 내보내기 완료'));
+        const image = await createImageBitmap(downloaded.blob);
+        assert(image.width === 3000 && image.height === 2000, 'PNG native resolution not preserved');
+        assert(el('canvas').width === 1620 && el('canvas').height === 1080, 'Preview size not restored');
+        image.close();
+        rows.push({ check: 'Native PNG export 3000x2000 with capped preview and size restoration', pass: true });
+
+        // 8. Video first-frame renders immediately while paused + offline MP4 & WebM full-duration export
+        if (window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
+          const mime = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm'].find((t) =>
+            MediaRecorder.isTypeSupported(t)
+          );
+          if (mime) {
+            const vc = document.createElement('canvas');
+            vc.width = 160;
+            vc.height = 90;
+            vc.style.cssText = 'position:fixed;left:-9999px;top:0';
+            document.body.appendChild(vc);
+            const vctx = vc.getContext('2d');
+            const stream = vc.captureStream(30);
+            const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 1000000 });
+            const chunks = [];
+            rec.ondataavailable = (ev) => {
+              if (ev.data.size) chunks.push(ev.data);
+            };
+            const stopped = new Promise((r) => (rec.onstop = r));
+            rec.start(100);
+            // Record ~2.1s clip: 0-0.7s red, 0.7-1.4s green, 1.4-2.1s blue
+            for (let f = 0; f < 42; f++) {
+              vctx.fillStyle = f < 14 ? '#ff3010' : f < 28 ? '#10dd40' : '#1050ff';
+              vctx.fillRect(0, 0, 160, 90);
+              vctx.fillStyle = '#ffffff';
+              vctx.fillRect((f * 3) % 150, 4, 6, 6);
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            rec.stop();
+            await stopped;
+            stream.getTracks().forEach((t) => t.stop());
+            vc.remove();
+            const vBlob = new Blob(chunks, { type: 'video/webm' });
+            assert(vBlob.size > 0, 'Recorded fixture video blob was empty');
+            assign('file', new w.File([vBlob], 'tri-color-clip.webm', { type: 'video/webm' }));
+            await until(() => el('canvas').width === 160 && el('canvas').height === 90 && el('status').textContent === 'READY');
+            assert(el('video').paused, 'Video should remain paused on initial load');
+            const vPx = new Uint8Array(160 * 90 * 4);
+            gl.readPixels(0, 0, 160, 90, gl.RGBA, gl.UNSIGNED_BYTE, vPx);
+            const mid = (45 * 160 + 80) * 4;
+            assert(vPx[mid] > 140 && vPx[mid] > vPx[mid + 2] + 60, `Video first frame not rendered while paused: rgb(${vPx[mid]},${vPx[mid + 1]},${vPx[mid + 2]})`);
+            rows.push({
+              check: 'Video first frame renders immediately while paused',
+              centerRGB: [vPx[mid], vPx[mid + 1], vPx[mid + 2]],
+              pass: true,
+            });
+
+            // Helper to verify exported video plays back cleanly with full duration & intact start/mid/end colors
+            const verifyExportedBlob = async (exportedBlob) => {
+              const url = URL.createObjectURL(exportedBlob);
+              const vv = document.createElement('video');
+              vv.muted = true;
+              vv.playsInline = true;
+              vv.preload = 'auto';
+              vv.style.cssText = 'position:fixed;left:-9999px;top:0;width:160px;height:90px;opacity:0';
+              document.body.appendChild(vv);
+              try {
+                await new Promise((resolve, reject) => {
+                  vv.onloadedmetadata = resolve;
+                  vv.onerror = () => reject(Error('Exported video failed to decode'));
+                  vv.src = url;
+                  vv.load();
+                });
+                const sampleAt = async (t) => {
+                  await new Promise((resolve) => {
+                    const done = () => { vv.removeEventListener('seeked', done); resolve(); };
+                    vv.addEventListener('seeked', done, { once: true });
+                    vv.currentTime = t;
+                  });
+                  const sc = document.createElement('canvas');
+                  sc.width = 160;
+                  sc.height = 90;
+                  const sctx = sc.getContext('2d');
+                  sctx.drawImage(vv, 0, 0, 160, 90);
+                  const px = sctx.getImageData(80, 45, 1, 1).data;
+                  return [px[0], px[1], px[2]];
+                };
+                const dur = vv.duration;
+                assert(Number.isFinite(dur) && dur >= 1.5, `Exported video truncated or invalid duration: ${dur}`);
+                const cStart = await sampleAt(0.15);
+                const cMid = await sampleAt(dur * 0.5);
+                const cEnd = await sampleAt(Math.max(0.2, dur - 0.15));
+                assert(cStart[0] > cStart[1] + 40 && cStart[0] > cStart[2] + 40, `Start frame not red: ${cStart}`);
+                assert(cMid[1] > cMid[0] + 30 && cMid[1] > cMid[2] + 30, `Mid frame not green: ${cMid}`);
+                assert(cEnd[2] > cEnd[0] + 40 && cEnd[2] > cEnd[1] + 30, `End frame not blue: ${cEnd}`);
+                return { duration: +dur.toFixed(2), startRGB: cStart, midRGB: cMid, endRGB: cEnd };
+              } finally {
+                vv.remove();
+                URL.revokeObjectURL(url);
+              }
+            };
+
+            // 9a. Offline MP4 export (no playback!) + full-duration playback verification
+            assert(!d.getElementById('videoQuality'), 'Old play-bar videoQuality selector still exists');
+            let mainVideoPlayed = false;
+            const onMainPlay = () => { mainVideoPlayed = true; };
+            el('video').addEventListener('play', onMainPlay);
+
+            downloaded = null;
+            el('export').click();
+            await until(() => el('exportDialog').open);
+            assert(el('exportFormat').options.length === 2, 'Format selector missing options');
+            assert(el('exportQuality').options.length === 4, 'Quality selector missing options');
+            selectVal('exportQuality', 'custom');
+            assert(!el('customBitrateRow').hidden, 'Custom bitrate input did not show');
+            set('customBitrate', '10.5');
+            assert(el('exportMeta').textContent.includes('10.5 Mbps'), 'Custom bitrate not reflected in export meta');
+            selectVal('exportQuality', 'standard');
+            assert(el('customBitrateRow').hidden, 'Custom bitrate input did not hide');
+            el('exportFormat').value = 'mp4';
+            el('exportDialogConfirm').click();
+            assert(!el('exportDialog').open, 'Export options modal did not close on confirm');
+            await until(() => downloaded && el('status').textContent.includes('완료'));
+            el('video').removeEventListener('play', onMainPlay);
+
+            assert(!mainVideoPlayed, 'Main preview video played during offline export');
+            assert(downloaded.name.endsWith('.mp4'), `Expected .mp4, got ${downloaded.name}`);
+            assert(downloaded.blob.size > 2000, `Exported MP4 too small: ${downloaded.blob.size}`);
+            const mp4Verified = await verifyExportedBlob(downloaded.blob);
+            rows.push({
+              check: 'Offline MP4 export (no playback, full 2s duration, RGB verified)',
+              fileName: downloaded.name,
+              bytes: downloaded.blob.size,
+              ...mp4Verified,
+              pass: true,
+            });
+
+            // 9b. Offline WebM export + full-duration playback verification
+            downloaded = null;
+            el('export').click();
+            await until(() => el('exportDialog').open);
+            el('exportFormat').value = 'webm';
+            el('exportQuality').value = 'compact';
+            el('exportDialogConfirm').click();
+            await until(() => downloaded && el('status').textContent.includes('완료'));
+            assert(downloaded.name.endsWith('.webm'), `Expected .webm, got ${downloaded.name}`);
+            assert(downloaded.blob.size > 2000, `Exported WebM too small: ${downloaded.blob.size}`);
+            const webmVerified = await verifyExportedBlob(downloaded.blob);
+            rows.push({
+              check: 'Offline WebM export (no playback, full 2s duration, RGB verified)',
+              fileName: downloaded.name,
+              bytes: downloaded.blob.size,
+              ...webmVerified,
+              pass: true,
+            });
+          }
+        }
+
+        report.textContent = 'PASS\n' + JSON.stringify(rows, null, 2);
+        document.title = 'PASS — FRAME browser checks';
+      } catch (e) {
+        report.textContent = 'FAIL: ' + e.stack + '\n' + JSON.stringify(rows, null, 2);
+        document.title = 'FAIL — FRAME browser checks';
+      }
+    };
+  </script>
+</body>
+</html>

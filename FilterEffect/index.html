@@ -1,0 +1,861 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FRAME — 필름 랩</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap');
+
+    :root {
+      --bg: #171918;
+      --panel: #202321;
+      --line: #343833;
+      --muted: #9ba297;
+      --ink: #e8e9de;
+      --accent: #e9b15f;
+      --danger: #d86b58;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      height: 100%;
+      height: 100dvh;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px 'Noto Sans KR', sans-serif;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    button, select {
+      font: inherit;
+      color: inherit;
+      background: #292d28;
+      border: 1px solid #41463d;
+      border-radius: 5px;
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+
+    button:hover, select:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    button:disabled, select:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    input:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    button.active {
+      background: var(--accent);
+      color: #211e18;
+      border-color: var(--accent);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #221e16;
+      border-color: var(--accent);
+    }
+
+    button.primary:hover {
+      background: #f3c278;
+      color: #221e16;
+      border-color: #f3c278;
+    }
+
+    button.danger {
+      background: #3d221e;
+      color: #f6b3a7;
+      border-color: var(--danger);
+    }
+
+    button.danger:hover {
+      background: var(--danger);
+      color: #1c1210;
+    }
+
+    header, footer {
+      flex-shrink: 0;
+    }
+
+    header {
+      min-height: 79px;
+      height: auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      border-bottom: 1px solid var(--line);
+      gap: 20px;
+    }
+
+    .brand {
+      font: 700 31px 'Barlow Condensed', sans-serif;
+      letter-spacing: 4px;
+      white-space: nowrap;
+    }
+
+    .brand span {
+      font: 12px 'Noto Sans KR', sans-serif;
+      letter-spacing: 1px;
+      color: var(--muted);
+      margin-left: 18px;
+    }
+
+    .tools {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      padding: 12px 0;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 330px;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .workspace {
+      padding: 22px 26px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .meta {
+      display: flex;
+      justify-content: space-between;
+      font: 12px monospace;
+      color: var(--muted);
+      margin-bottom: 15px;
+      flex-shrink: 0;
+      gap: 10px;
+    }
+
+    .meta span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .viewer {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      background: #0d0f0d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      border: 1px solid #373b34;
+      border-radius: 3px;
+      touch-action: none;
+      user-select: none;
+      cursor: default;
+    }
+
+    .viewer.can-pan {
+      cursor: grab;
+    }
+
+    .viewer.panning {
+      cursor: grabbing;
+    }
+
+    .viewer.drop {
+      outline: 2px dashed var(--accent);
+    }
+
+    .image-stage {
+      position: absolute;
+      transform: none;
+      pointer-events: none;
+    }
+
+    .image-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      object-fit: fill;
+    }
+
+    .freeze-canvas {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+    }
+
+    .export-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      background: #0d0f0dd9;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      text-align: center;
+    }
+
+    .export-overlay[hidden] {
+      display: none;
+    }
+
+    .export-overlay progress {
+      width: min(320px, 80%);
+      height: 10px;
+      accent-color: var(--accent);
+    }
+
+    #saveReadyLink {
+      color: var(--accent);
+      text-decoration: underline;
+      margin-left: 10px;
+      white-space: nowrap;
+    }
+
+    .badge {
+      position: absolute;
+      top: 16px;
+      background: #161b17bb;
+      padding: 6px 9px;
+      font: 11px monospace;
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    .before {
+      left: 16px;
+    }
+
+    .after {
+      right: 16px;
+      color: var(--accent);
+    }
+
+    .divider {
+      position: absolute;
+      top: 0;
+      bottom: auto;
+      width: 2px;
+      background: #e8e9deaa;
+      left: 50%;
+      pointer-events: none;
+      z-index: 3;
+    }
+
+    .divider[hidden] {
+      display: none;
+    }
+
+    .compare-handle {
+      position: absolute;
+      left: 1px;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      padding: 0;
+      background: var(--accent);
+      border: 1px solid #ffe2aa;
+      color: #251e14;
+      font: 600 19px 'Noto Sans KR', sans-serif;
+      pointer-events: auto;
+      cursor: ew-resize;
+      touch-action: none;
+      box-shadow: 0 2px 12px #0008;
+    }
+
+    .compare-handle:hover {
+      color: #251e14;
+      background: #f6c77f;
+    }
+
+    .compare-handle:focus-visible {
+      outline: 3px solid #fff;
+      outline-offset: 4px;
+    }
+
+    .view-tools {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+      flex-shrink: 0;
+      padding: 10px 0 0;
+    }
+
+    .view-tip {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .zoom-tools {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    .zoom-tools button {
+      padding: 5px 10px;
+    }
+
+    .zoom-tools output {
+      min-width: 48px;
+      text-align: center;
+      font: 12px monospace;
+    }
+
+    .transport {
+      display: flex;
+      align-items: center;
+      gap: 13px;
+      padding: 10px 0;
+      flex-shrink: 0;
+    }
+
+    .transport input {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+
+    dialog.modal {
+      background: var(--panel);
+      color: var(--ink);
+      border: 1px solid #4a4f46;
+      border-radius: 8px;
+      padding: 22px 24px;
+      width: min(400px, calc(100vw - 32px));
+      box-shadow: 0 20px 50px #000a;
+    }
+
+    dialog.modal::backdrop {
+      background: #0b0d0bcc;
+      backdrop-filter: blur(2px);
+    }
+
+    dialog.modal h3 {
+      margin: 0 0 6px;
+      font: 600 18px 'Noto Sans KR', sans-serif;
+      color: var(--ink);
+    }
+
+    dialog.modal .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 20px;
+    }
+
+    .time {
+      font: 12px monospace;
+      color: var(--muted);
+    }
+
+    .bottom {
+      border-top: 1px solid var(--line);
+      padding-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .film-title {
+      font: 600 24px 'Barlow Condensed', sans-serif;
+      letter-spacing: 1px;
+    }
+
+    .caption {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 5px;
+      line-height: 1.5;
+    }
+
+    aside {
+      border-left: 1px solid var(--line);
+      overflow: auto;
+      background: #1c1f1b;
+      min-height: 0;
+    }
+
+    .section {
+      padding: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    h2 {
+      font-size: 12px;
+      letter-spacing: 2px;
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .group-label {
+      font-size: 11px;
+      letter-spacing: 1px;
+      color: var(--muted);
+      margin: 18px 0 8px;
+      padding-top: 12px;
+      border-top: 1px solid #2b2f2a;
+      text-transform: uppercase;
+    }
+
+    .group-label:first-child {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: 0;
+    }
+
+    .row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .toggle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--ink);
+      margin: 12px 0 4px;
+      cursor: pointer;
+    }
+
+    .toggle input {
+      accent-color: var(--accent);
+      margin: 0;
+    }
+
+    .stock {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      width: 100%;
+      text-align: left;
+      padding: 11px 10px;
+      margin: 3px 0;
+      border: 1px solid transparent;
+      background: transparent;
+    }
+
+    .stock.selected {
+      border-color: #655338;
+      background: #393124;
+    }
+
+    .swatch {
+      width: 36px;
+      height: 34px;
+      border-radius: 2px;
+      flex-shrink: 0;
+      background: linear-gradient(140deg, #b8c5a8, #ae7950, #283b35);
+    }
+
+    .stock strong {
+      display: block;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .stock small {
+      font-size: 11px;
+      display: block;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    .stock.selected strong {
+      color: var(--accent);
+    }
+
+    .control {
+      margin: 14px 0;
+    }
+
+    .control label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+    }
+
+    .control input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+      margin: 10px 0 0;
+    }
+
+    .control select,
+    .control input[type="number"] {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      font-family: inherit;
+      color: var(--ink);
+      background: #292d28;
+      border: 1px solid #41463d;
+      border-radius: 5px;
+    }
+
+    .control input[type="number"]:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    #refPreview {
+      width: 100%;
+      max-height: 160px;
+      object-fit: contain;
+      margin-top: 12px;
+      background: #111;
+    }
+
+    .media-source {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    footer {
+      min-height: 36px;
+      height: auto;
+      padding: 9px 26px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font: 11px monospace;
+      color: var(--muted);
+    }
+
+    #status {
+      color: var(--accent);
+      overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 1100px) {
+      header {
+        padding: 0 16px;
+        gap: 12px;
+      }
+      .brand span, .view-tip {
+        display: none;
+      }
+      .tools {
+        gap: 5px;
+      }
+      .tools button, .tools select {
+        padding: 8px 10px;
+      }
+    }
+
+    @media (max-width: 900px) {
+      header {
+        height: auto;
+        padding: 8px 15px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        font-size: 25px;
+      }
+      .tools {
+        padding: 0;
+      }
+      main {
+        height: auto;
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(260px, 1.25fr) minmax(120px, 0.75fr);
+      }
+      .workspace {
+        padding: 12px 15px;
+      }
+      .meta {
+        margin-bottom: 8px;
+      }
+      .viewer {
+        height: auto;
+        min-height: 80px;
+        flex: 1;
+      }
+      .transport {
+        gap: 8px;
+      }
+      .bottom {
+        padding-top: 8px;
+        flex-wrap: wrap;
+      }
+      .bottom .caption:last-child {
+        display: none;
+      }
+      .film-title {
+        font-size: 20px;
+      }
+      aside {
+        border-left: 0;
+        overflow: auto;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      footer {
+        padding: 6px 15px;
+        font-size: 10px;
+        min-height: 28px;
+      }
+    }
+
+    @media (max-width: 550px) {
+      aside {
+        grid-template-columns: 1fr;
+      }
+      .view-tools {
+        padding-top: 7px;
+      }
+      .zoom-tools button {
+        padding: 5px 8px;
+      }
+      .tools button, .tools select {
+        font-size: 12px;
+        padding: 6px 8px;
+      }
+      main {
+        grid-template-rows: minmax(230px, 1.4fr) minmax(100px, 0.6fr);
+      }
+      .bottom .caption {
+        display: none;
+      }
+      .section {
+        padding: 15px;
+      }
+      footer > span:first-child {
+        max-width: 45%;
+      }
+      .time {
+        font-size: 10px;
+      }
+    }
+
+    @media (max-height: 650px) and (min-width: 901px) {
+      .workspace {
+        padding: 12px 18px;
+      }
+      .bottom {
+        display: none;
+      }
+      .view-tools {
+        padding-top: 7px;
+      }
+      .transport {
+        padding: 7px 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">FRAME<span>필름 랩 / DIGITAL DARKROOM</span></div>
+    <div class="tools">
+      <button id="demo">데모 패턴</button>
+      <button id="open">＋ 파일 열기</button>
+      <button id="loadLut">LUT 열기</button>
+      <select id="lutScope" aria-label="LUT 저장 범위">
+        <option value="all">전체 색보정 LUT</option>
+        <option value="match">매칭만 LUT</option>
+      </select>
+      <button id="saveLut">LUT 저장</button>
+      <button id="png" class="primary" title="색 보정을 적용한 전체 이미지를 원본 해상도 PNG로 저장">이미지 내보내기</button>
+      <button id="export" class="primary">영상 내보내기</button>
+      <button id="cancelExport" class="danger" hidden>내보내기 중단</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="workspace">
+      <div class="meta">
+        <span id="filename">COLOR STUDY / DEMO</span>
+        <span id="dimensions">1920 × 1080 · sRGB / Rec.709</span>
+      </div>
+
+      <div class="viewer" id="viewer">
+        <div id="imageStage" class="image-stage">
+          <canvas id="canvas"></canvas>
+          <canvas id="freezeCanvas" class="freeze-canvas" hidden></canvas>
+        </div>
+        <div id="exportOverlay" class="export-overlay" hidden>
+          <strong id="exportOverlayText">영상 변환 준비 중…</strong>
+          <progress id="exportProgress" max="100" value="0"></progress>
+          <button type="button" id="cancelExportOverlay" class="danger">변환 중단 / Cancel</button>
+        </div>
+        <span class="badge before" id="before">ORIGINAL / 원본</span>
+        <span class="badge after" id="after">FILM / 적용</span>
+        <div class="divider" id="divider">
+          <button
+            id="compareHandle"
+            class="compare-handle"
+            role="slider"
+            aria-label="원본·적용 비교선 위치"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="50"
+            aria-orientation="horizontal"
+            title="드래그하여 비교 · 방향키로 미세 조절"
+          >‹ ›</button>
+        </div>
+      </div>
+
+      <div class="view-tools">
+        <span class="view-tip">노란 원 드래그 · 휠로 확대 · 확대 후 화면 드래그</span>
+        <div class="zoom-tools">
+          <button id="zoomOut" aria-label="축소" title="축소">−</button>
+          <output id="zoomValue" aria-live="polite" title="화면 맞춤 기준 배율">100%</output>
+          <button id="zoomIn" aria-label="확대" title="확대">＋</button>
+          <button id="zoomFit" title="이미지 전체를 화면 안에 맞춥니다">화면 맞춤</button>
+        </div>
+      </div>
+
+      <div class="transport">
+        <button id="play" aria-label="재생">▶</button>
+        <span class="time" id="time">00:00</span>
+        <input id="seek" aria-label="영상 탐색" type="range" min="0" max="1000" value="0">
+        <span class="time" id="duration">STILL</span>
+        <button id="comparison" class="active">전후 비교</button>
+      </div>
+
+      <div class="bottom">
+        <div>
+          <div class="film-title" id="title">VISION3 250D</div>
+          <div class="caption" id="desc">부드러운 하이라이트, 따뜻한 일광의 색</div>
+        </div>
+        <span class="caption">파일을 드래그해 시작하세요 · Space 재생/정지</span>
+      </div>
+    </section>
+
+    <aside>
+      <div class="section">
+        <h2>REFERENCE / 참조 맞추기</h2>
+        <div class="row">
+          <button id="openRef">참조 이미지 열기</button>
+          <button id="matchRef" disabled>참조에 맞추기</button>
+          <button id="clearRef" disabled>해제</button>
+        </div>
+        <input id="refFile" type="file" accept="image/*" hidden>
+        <img id="refPreview" alt="참조 이미지" hidden>
+        <p id="refName" class="caption">이미지를 선택하면 색 분포를 분석합니다.</p>
+        <label class="toggle">
+          <input id="autoMatch" type="checkbox">
+          참조 열기·설정 변경 시 자동 맞춤 / Auto Match
+        </label>
+        <div class="control">
+          <label for="matchStrength">매칭 강도 / Match Strength <output id="matchValue">100%</output></label>
+          <input id="matchStrength" type="range" min="0" max="100" value="100" disabled>
+        </div>
+        <p class="caption">밝기·색 분포 기반 매칭. 피사체·조명이 다르면 영역별 색감까지 일치하지 않을 수 있습니다.</p>
+      </div>
+
+      <div class="section">
+        <h2>FILM STOCK / 필름 선택</h2>
+        <div id="stocks"></div>
+      </div>
+
+      <div class="section">
+        <h2>DEVELOP / 현상 조절</h2>
+        <div class="control">
+          <label for="inputSpace">입력 색공간 / Input Space (Log)</label>
+          <select id="inputSpace">
+            <option value="srgb">sRGB / Rec.709 (기본)</option>
+            <option value="slog3">Sony S-Log3</option>
+            <option value="vlog">Panasonic V-Log</option>
+            <option value="clog3">Canon Log 3</option>
+            <option value="logc3">ARRI LogC3 (EI 800)</option>
+          </select>
+        </div>
+        <div id="controls"></div>
+        <button id="reset" style="width:100%">설정 초기화</button>
+        <p class="caption">
+          6종: spektrafilm 공개 데이터 기반 LUT. 4종: (추정). 입자·빛 번짐·비네트는 별도의 근사 효과입니다.
+          <a href="sources.html" target="_blank" rel="noopener" style="color:var(--accent)">출처·라이선스</a>
+        </p>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <span>FRAME LAB · LOCAL PROCESSING / 파일은 기기 안에서 처리됩니다</span>
+    <span><span id="status">READY</span><a id="saveReadyLink" hidden>파일 다시 저장</a></span>
+  </footer>
+
+  <dialog id="exportDialog" class="modal" aria-labelledby="exportDialogTitle">
+    <h3 id="exportDialogTitle">영상 내보내기 / Video Export</h3>
+    <p id="exportMeta" class="caption">저장할 포맷과 화질을 선택하세요.</p>
+    <div class="control">
+      <label for="exportFormat">저장 포맷 / Format</label>
+      <select id="exportFormat">
+        <option value="mp4" selected>MP4 (H.264) — 높은 호환성</option>
+        <option value="webm">WebM (VP9 / VP8) — 웹 표준</option>
+      </select>
+    </div>
+    <div class="control">
+      <label for="exportQuality">화질 / Quality (원본 해상도 유지)</label>
+      <select id="exportQuality">
+        <option value="high">고화질 / High (15 Mbps · Premiere / Vimeo 기준)</option>
+        <option value="standard" selected>표준 / Standard (8 Mbps · YouTube 1080p 권장)</option>
+        <option value="compact">경량 / Compact (3 Mbps · SNS / 공유용)</option>
+        <option value="custom">직접 입력 / Custom (Mbps)</option>
+      </select>
+    </div>
+    <div id="customBitrateRow" class="control" hidden>
+      <label for="customBitrate">비트레이트 직접 입력 / Custom Bitrate (1~100 Mbps)</label>
+      <input id="customBitrate" type="number" min="1" max="100" step="0.5" value="10">
+    </div>
+    <div class="modal-actions">
+      <button type="button" id="exportDialogCancel">취소 / Cancel</button>
+      <button type="button" id="exportDialogConfirm" class="primary">내보내기 시작 / Export</button>
+    </div>
+  </dialog>
+
+  <input id="lutFile" type="file" accept=".cube" hidden>
+  <input id="file" type="file" accept="image/*,video/*" hidden>
+  <video id="video" class="media-source" playsinline preload="auto"></video>
+
+  <script src="luts/builtin.js"></script>
+  <script src="color.js"></script>
+  <script src="muxer.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
